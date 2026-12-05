@@ -1,1 +1,4 @@
 # sha256  path. Statements locked after their A<->B PR merged. Lines are only ever added (scripts/gate.py, check 6).
+bf76d9dc6daf424ad523afb11116442230cd0a14950b662f45fbba3956e4b52c  Theorems/FisherTippettGnedenko/A.lean
+4d310561d00943ec1dda38c8bf62a062457be388508a7f45e2def568c69bb347  Theorems/FisherTippettGnedenko/B.lean
+f70759f79ea345458460a037dfa822b1739f2c5e124ceac1515964c515981990  Theorems/FisherTippettGnedenko/Equiv.lean
