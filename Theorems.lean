@@ -2,3 +2,4 @@
 import Theorems.FisherTippettGnedenko.A
 import Theorems.FisherTippettGnedenko.B
 import Theorems.FisherTippettGnedenko.Equiv
+import Theorems.FisherTippettGnedenko.Proof
