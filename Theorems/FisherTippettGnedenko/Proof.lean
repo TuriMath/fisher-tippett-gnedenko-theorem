@@ -3,13 +3,19 @@ import Theorems.FisherTippettGnedenko.B
 import Theorems.FisherTippettGnedenko.Equiv
 
 /-!
-# Fisher–Tippett–Gnedenko: proof (Euler) -- WORK IN PROGRESS
+# Fisher–Tippett–Gnedenko: proof (Euler)
 
-Plan (work on the elementary form `B.Statement`, then transfer through `equiv`):
-1. `affine_unique`: a non-degenerate distribution function has a unique affine self-representation.
-2. Convergence of types (Khinchin).
-3. Max-stability: `G ^ k (x) = G (A k * x + B k)` from step 2.
-4. Classification of max-stable laws as Gumbel/Fréchet/Weibull.
+We prove the elementary form `B.Statement` and transfer it to `A.Statement` through the locked
+equivalence `equiv`. Route (classical, no generalised inverses):
+1. `affine_unique`: a non-degenerate distribution function has only the trivial affine
+   self-representation `G = G ∘ (ρ·+σ)` (ρ = 1, σ = 0).
+2. `conv_types`: convergence of types (Khinchin), existence form, via a convergent subsequence of
+   the affine maps (`IsCompact.tendsto_subseq'`) and a sandwich at continuity points.
+3. `max_stable_nat`, `stable_rat`, `stable_real`: `G ^ t = G ∘ (affine)` for integer, rational,
+   then real `t > 0` (the last step reuses `conv_types` with `Hₙ = G`).
+4. `classify`: write `G ^ t = G (α t * x + β t)`; uniqueness makes `t ↦ (α t, β t)` a
+   homomorphism, a bounded Cauchy equation (`additive_linear`) gives `α t = t ^ θ`; `θ = 0` gives
+   Gumbel, `θ ≠ 0` gives a common fixed point `p` and Fréchet (`θ < 0`) or Weibull (`θ > 0`).
 -/
 
 open Filter Topology Set
@@ -413,4 +419,324 @@ theorem stable_real (hG : IsDistFun G) (hmid : ∃ x, 0 < G x ∧ G x < 1)
 
 end MaxStable
 
+/-! ### Cauchy's equation with a one-sided bound -/
+
+lemma additive_linear {f : ℝ → ℝ} (hadd : ∀ x y, f (x + y) = f x + f y)
+    {M : ℝ} (hb : ∀ x, 0 ≤ x → x ≤ 1 → f x ≤ M) (x : ℝ) : f x = f 1 * x := by
+  obtain ⟨g, hg⟩ : ∃ g : ℝ → ℝ, ∀ y, g y = f y - f 1 * y := ⟨_, fun _ => rfl⟩
+  have gadd : ∀ x y, g (x + y) = g x + g y := by intro x y; rw [hg, hg, hg, hadd]; ring
+  have g0 : g 0 = 0 := by have := gadd 0 0; rw [add_zero] at this; linarith
+  have gneg : ∀ y, g (-y) = - g y := by
+    intro y; have := gadd y (-y); rw [add_neg_cancel, g0] at this; linarith
+  have gnat : ∀ (n : ℕ) y, g (n * y) = n * g y := by
+    intro n
+    induction n with
+    | zero => intro y; simp [g0]
+    | succ n ih => intro y; push_cast; rw [add_mul, one_mul, gadd, ih]; ring
+  have g1 : g 1 = 0 := by rw [hg]; ring
+  have gint : ∀ k : ℤ, g k = 0 := by
+    intro k
+    rcases Int.eq_nat_or_neg k with ⟨n, rfl | rfl⟩
+    · have := gnat n 1; rw [mul_one, g1, mul_zero] at this; exact_mod_cast this
+    · have := gnat n 1; rw [mul_one, g1, mul_zero] at this; push_cast; rw [gneg, this, neg_zero]
+  have gbdd : ∀ y, g y ≤ M + |f 1| := by
+    intro y
+    have e : g y = g (Int.fract y) := by
+      conv_lhs => rw [← Int.fract_add_floor y]
+      rw [gadd, gint, add_zero]
+    have h0 := Int.fract_nonneg y
+    have h1 := (Int.fract_lt_one y).le
+    have hm := hb _ h0 h1
+    have ha : -(f 1 * Int.fract y) ≤ |f 1| := by
+      have := neg_le_abs (f 1 * Int.fract y)
+      rw [abs_mul, abs_of_nonneg h0] at this
+      have := mul_le_of_le_one_right (abs_nonneg (f 1)) h1
+      linarith
+    rw [e, hg]; linarith
+  have gle : ∀ y, g y ≤ 0 := by
+    intro y
+    by_contra h
+    push_neg at h
+    obtain ⟨n, hn⟩ := exists_nat_gt ((M + |f 1|) / g y)
+    have := gbdd (n * y)
+    rw [gnat] at this
+    rw [div_lt_iff₀ h] at hn
+    linarith
+  have := gle x
+  have h2 := gle (-x)
+  rw [gneg] at h2
+  have : g x = 0 := by linarith
+  rw [hg] at this; linarith
+
+/-! ### Classification of max-stable laws -/
+
+section Classify
+
+variable {G : ℝ → ℝ}
+
+lemma affine_eq (hG : IsDistFun G) (hmid : ∃ x, 0 < G x ∧ G x < 1) {A B A' B' : ℝ}
+    (hA : 0 < A) (hA' : 0 < A') (h : ∀ x, G (A * x + B) = G (A' * x + B')) :
+    A = A' ∧ B = B' := by
+  obtain ⟨h1, h2⟩ := affine_unique hG hmid (ρ := A' / A) (σ := B' - A' / A * B)
+    (div_pos hA' hA) (fun y => by
+      have := h ((y - B) / A)
+      rw [show A * ((y - B) / A) + B = y by field_simp; ring,
+        show A' * ((y - B) / A) + B' = A' / A * y + (B' - A' / A * B) by field_simp; ring] at this
+      exact this)
+  have hAA : A' = A := (div_eq_one_iff_eq hA.ne').1 h1
+  rw [hAA, div_self hA.ne', one_mul] at h2
+  exact ⟨hAA.symm, by linarith⟩
+
+variable {α β : ℝ → ℝ}
+
+lemma stab_hom (hG : IsDistFun G) (hmid : ∃ x, 0 < G x ∧ G x < 1) (hα : ∀ t, 0 < α t)
+    (hst : ∀ t, 0 < t → ∀ x, G x ^ t = G (α t * x + β t)) {s t : ℝ} (hs : 0 < s) (ht : 0 < t) :
+    α (s * t) = α t * α s ∧ β (s * t) = α t * β s + β t := by
+  refine affine_eq hG hmid (hα _) (mul_pos (hα t) (hα s)) (fun x => ?_)
+  rw [← hst _ (mul_pos hs ht), Real.rpow_mul (df_nonneg hG x), hst s hs, hst t ht]
+  congr 1; ring
+
+lemma stab_bound (hG : IsDistFun G) (hst : ∀ t, 0 < t → ∀ x, G x ^ t = G (α t * x + β t))
+    {x T : ℝ} (h0 : 0 < G x) (h1 : G x < 1) :
+    ∃ m M, ∀ t, 1 ≤ t → t ≤ T → m < α t * x + β t ∧ α t * x + β t < M := by
+  obtain ⟨M, hM⟩ := df_large hG h1
+  obtain ⟨m, hm⟩ := df_small hG (Real.rpow_pos_of_pos h0 T)
+  refine ⟨m, M, fun t ht1 htT => ⟨?_, ?_⟩⟩
+  · by_contra hc
+    have := hm _ (not_lt.1 hc)
+    rw [← hst t (by linarith)] at this
+    have : G x ^ T ≤ G x ^ t := Real.rpow_le_rpow_of_exponent_ge h0 h1.le htT
+    linarith
+  · by_contra hc
+    have := hM _ (not_lt.1 hc)
+    rw [← hst t (by linarith)] at this
+    have : G x ^ t ≤ G x := by simpa using Real.rpow_le_rpow_of_exponent_ge h0 h1.le ht1
+    linarith
+
+lemma power_form (hG : IsDistFun G) (hmid : ∃ x, 0 < G x ∧ G x < 1) (hα : ∀ t, 0 < α t)
+    (hst : ∀ t, 0 < t → ∀ x, G x ^ t = G (α t * x + β t)) :
+    ∃ θ : ℝ, ∀ t, 0 < t → α t = t ^ θ := by
+  obtain ⟨x1, x2, hx12, -, -, p1, q1, p2, q2⟩ := df_two_points hG hmid
+  obtain ⟨m1, M1, b1⟩ := stab_bound hG hst (T := Real.exp 1) p1 q1
+  obtain ⟨m2, M2, b2⟩ := stab_bound hG hst (T := Real.exp 1) p2 q2
+  obtain ⟨f, hf⟩ : ∃ f : ℝ → ℝ, ∀ u, f u = Real.log (α (Real.exp u)) := ⟨_, fun _ => rfl⟩
+  have fadd : ∀ u v, f (u + v) = f u + f v := by
+    intro u v
+    rw [hf, hf, hf, Real.exp_add, (stab_hom hG hmid hα hst (Real.exp_pos u) (Real.exp_pos v)).1,
+      Real.log_mul (hα _).ne' (hα _).ne']
+    ring
+  have fb : ∀ u, 0 ≤ u → u ≤ 1 → f u ≤ Real.log ((M2 - m1) / (x2 - x1)) := by
+    intro u hu0 hu1
+    have ht1 : 1 ≤ Real.exp u := Real.one_le_exp hu0
+    have htT : Real.exp u ≤ Real.exp 1 := Real.exp_le_exp.2 hu1
+    have e1 := (b1 _ ht1 htT).1
+    have e2 := (b2 _ ht1 htT).2
+    have hpos := hα (Real.exp u)
+    rw [hf]
+    apply Real.log_le_log hpos
+    rw [le_div_iff₀ (by linarith)]
+    nlinarith
+  refine ⟨f 1, fun t ht => ?_⟩
+  have := additive_linear fadd fb (Real.log t)
+  rw [hf, Real.exp_log ht] at this
+  rw [Real.rpow_def_of_pos ht, mul_comm, ← this, Real.exp_log (hα t)]
+
+lemma gumbel_case (hG : IsDistFun G) (hmid : ∃ x, 0 < G x ∧ G x < 1) (hα : ∀ t, 0 < α t)
+    (hst : ∀ t, 0 < t → ∀ x, G x ^ t = G (α t * x + β t)) (h1 : ∀ t, 0 < t → α t = 1) :
+    ∃ c > 0, ∃ d : ℝ, ∀ x, G x = gumbel (c * x + d) := by
+  obtain ⟨x0, g0, g1⟩ := hmid
+  obtain ⟨m, M, bd⟩ := stab_bound hG hst (T := Real.exp 1) g0 g1
+  obtain ⟨h, hh⟩ : ∃ h : ℝ → ℝ, ∀ u, h u = β (Real.exp u) := ⟨_, fun _ => rfl⟩
+  have hadd : ∀ u v, h (u + v) = h u + h v := by
+    intro u v
+    rw [hh, hh, hh, Real.exp_add,
+      (stab_hom hG ⟨x0, g0, g1⟩ hα hst (Real.exp_pos u) (Real.exp_pos v)).2,
+      h1 _ (Real.exp_pos v), one_mul]
+  have hb : ∀ u, 0 ≤ u → u ≤ 1 → h u ≤ M - x0 := by
+    intro u hu0 hu1
+    have := (bd _ (Real.one_le_exp hu0) (Real.exp_le_exp.2 hu1)).2
+    rw [h1 _ (Real.exp_pos u), one_mul] at this
+    rw [hh]; linarith
+  have hlin := additive_linear hadd hb
+  have key : ∀ t, 0 < t → ∀ x, G x ^ t = G (x + h 1 * Real.log t) := by
+    intro t ht x
+    rw [hst t ht, h1 t ht, one_mul]
+    have := hlin (Real.log t)
+    rw [hh, Real.exp_log ht] at this
+    rw [this, mul_comm]
+  have hbneg : h 1 < 0 := by
+    by_contra hc
+    push_neg at hc
+    have e := key (Real.exp 1) (Real.exp_pos 1) x0
+    rw [Real.log_exp, mul_one] at e
+    have hlt : G x0 ^ Real.exp 1 < G x0 ^ (1 : ℝ) :=
+      Real.rpow_lt_rpow_of_exponent_gt g0 g1 (by linarith [Real.add_one_lt_exp one_ne_zero])
+    rw [Real.rpow_one] at hlt
+    have := hG.1 (show x0 ≤ x0 + h 1 by linarith)
+    linarith
+  have hL : Real.log (G x0) < 0 := Real.log_neg g0 g1
+  have hb0 : h 1 ≠ 0 := hbneg.ne
+  refine ⟨-1 / h 1, div_pos_of_neg_of_neg (by norm_num) hbneg,
+    x0 / h 1 - Real.log (-Real.log (G x0)), fun y => ?_⟩
+  have e := key (Real.exp ((y - x0) / h 1)) (Real.exp_pos _) x0
+  rw [Real.log_exp, show x0 + h 1 * ((y - x0) / h 1) = y by field_simp; ring] at e
+  rw [← e, Real.rpow_def_of_pos g0, gumbel]
+  congr 1
+  rw [show -(-1 / h 1 * y + (x0 / h 1 - Real.log (-Real.log (G x0))))
+      = Real.log (-Real.log (G x0)) + (y - x0) / h 1 by field_simp; ring,
+    Real.exp_add, Real.exp_log (by linarith)]
+  ring
+
+lemma pow_aux {w z θ : ℝ} (hw : 0 < w) (hz : 0 ≤ z) (hθ : θ ≠ 0) :
+    (w ^ θ * z) ^ θ⁻¹ = w * z ^ θ⁻¹ := by
+  rw [Real.mul_rpow (Real.rpow_nonneg hw.le _) hz, Real.rpow_rpow_inv hw.le hθ]
+
+lemma fixed_case (hG : IsDistFun G) (hmid : ∃ x, 0 < G x ∧ G x < 1) (hα : ∀ t, 0 < α t)
+    (hst : ∀ t, 0 < t → ∀ x, G x ^ t = G (α t * x + β t)) {θ : ℝ} (hθ : θ ≠ 0)
+    (hpow : ∀ t, 0 < t → α t = t ^ θ) :
+    ∃ c > 0, ∃ d : ℝ, (∃ a > 0, ∀ x, G x = frechet a (c * x + d)) ∨
+      (∃ a > 0, ∀ x, G x = weibull a (c * x + d)) := by
+  have he := Real.exp_pos 1
+  have hαe : α (Real.exp 1) ≠ 1 := by
+    rw [hpow _ he, Real.exp_one_rpow]
+    intro h; exact hθ (Real.exp_eq_one_iff _ |>.1 h)
+  have hden : 1 - α (Real.exp 1) ≠ 0 := sub_ne_zero.2 (Ne.symm hαe)
+  obtain ⟨p, hp⟩ : ∃ p, p = β (Real.exp 1) / (1 - α (Real.exp 1)) := ⟨_, rfl⟩
+  have hβ : ∀ t, 0 < t → β t = p * (1 - α t) := by
+    intro t ht
+    have h1 := (stab_hom hG hmid hα hst he ht).2
+    have h2 := (stab_hom hG hmid hα hst ht he).2
+    rw [mul_comm] at h2
+    rw [h1] at h2
+    rw [hp]
+    field_simp
+    linarith
+  have key : ∀ t, 0 < t → ∀ x, G x ^ t = G (p + t ^ θ * (x - p)) := by
+    intro t ht x
+    rw [hst t ht, hβ t ht, hpow t ht]
+    congr 1; ring
+  have Gp : G p = 0 ∨ G p = 1 := by
+    have := key 2 two_pos p
+    rw [sub_self, mul_zero, add_zero, Real.rpow_two] at this
+    have : G p * (G p - 1) = 0 := by nlinarith
+    rcases mul_eq_zero.1 this with h | h
+    · exact Or.inl h
+    · exact Or.inr (by linarith)
+  obtain ⟨x0, g0, g1⟩ := hmid
+  have hL : Real.log (G x0) < 0 := Real.log_neg g0 g1
+  have hw : 0 < -Real.log (G x0) := by linarith
+  have hsq : G x0 ^ (2 : ℝ) < G x0 := by rw [Real.rpow_two]; nlinarith
+  rcases lt_trichotomy x0 p with hx | hx | hx
+  · -- Weibull side
+    have hθp : 0 < θ := by
+      rcases lt_or_gt_of_ne hθ with hneg | hpos
+      · exfalso
+        have h2 : (2 : ℝ) ^ θ < 1 := Real.rpow_lt_one_of_one_lt_of_neg one_lt_two hneg
+        have h2' : 0 < (2 : ℝ) ^ θ := Real.rpow_pos_of_pos two_pos _
+        have := key 2 two_pos x0
+        have hmono := hG.1 (show x0 ≤ p + 2 ^ θ * (x0 - p) by nlinarith)
+        linarith
+      · exact hpos
+    have Gp1 : G p = 1 := by
+      rcases Gp with h | h
+      · have := hG.1 hx.le; linarith
+      · exact h
+    have hc : 0 < (-Real.log (G x0)) ^ θ / (p - x0) :=
+      div_pos (Real.rpow_pos_of_pos hw _) (by linarith)
+    refine ⟨_, hc, -p * ((-Real.log (G x0)) ^ θ / (p - x0)), Or.inr ⟨θ⁻¹, inv_pos.2 hθp,
+      fun y => ?_⟩⟩
+    have hcy : (-Real.log (G x0)) ^ θ / (p - x0) * y + -p * ((-Real.log (G x0)) ^ θ / (p - x0))
+        = -((-Real.log (G x0)) ^ θ * ((p - y) / (p - x0))) := by field_simp; ring
+    rw [hcy]
+    by_cases hy : y < p
+    · have hz : 0 < (p - y) / (p - x0) := div_pos (by linarith) (by linarith)
+      have hneg : -((-Real.log (G x0)) ^ θ * ((p - y) / (p - x0))) < 0 := by
+        have := mul_pos (Real.rpow_pos_of_pos hw θ) hz; linarith
+      rw [weibull, if_pos hneg, neg_neg, pow_aux hw hz.le hθ]
+      have e := key (((p - y) / (p - x0)) ^ θ⁻¹) (Real.rpow_pos_of_pos hz _) x0
+      rw [Real.rpow_inv_rpow hz.le hθ,
+        show p + (p - y) / (p - x0) * (x0 - p) = y by field_simp; ring] at e
+      rw [← e, Real.rpow_def_of_pos g0]
+      congr 1; ring
+    · have hnn : ¬ -((-Real.log (G x0)) ^ θ * ((p - y) / (p - x0))) < 0 := by
+        have : (p - y) / (p - x0) ≤ 0 := div_nonpos_of_nonpos_of_nonneg (by linarith) (by linarith)
+        have := mul_nonpos_of_nonneg_of_nonpos (Real.rpow_pos_of_pos hw θ).le this
+        linarith
+      rw [weibull, if_neg hnn]
+      exact le_antisymm (df_le_one hG y) (Gp1 ▸ hG.1 (not_lt.1 hy))
+  · exfalso
+    subst hx
+    rcases Gp with h | h <;> linarith
+  · -- Fréchet side
+    have hθn : θ < 0 := by
+      rcases lt_or_gt_of_ne hθ with hneg | hpos
+      · exact hneg
+      · exfalso
+        have h2 : 1 < (2 : ℝ) ^ θ := Real.one_lt_rpow one_lt_two hpos
+        have := key 2 two_pos x0
+        have hmono := hG.1 (show x0 ≤ p + 2 ^ θ * (x0 - p) by nlinarith)
+        linarith
+    have Gp0 : G p = 0 := by
+      rcases Gp with h | h
+      · exact h
+      · have := hG.1 hx.le; linarith
+    have hc : 0 < (-Real.log (G x0)) ^ θ / (x0 - p) :=
+      div_pos (Real.rpow_pos_of_pos hw _) (by linarith)
+    refine ⟨_, hc, -p * ((-Real.log (G x0)) ^ θ / (x0 - p)), Or.inl ⟨-θ⁻¹, by
+      simpa using hθn, fun y => ?_⟩⟩
+    have hcy : (-Real.log (G x0)) ^ θ / (x0 - p) * y + -p * ((-Real.log (G x0)) ^ θ / (x0 - p))
+        = (-Real.log (G x0)) ^ θ * ((y - p) / (x0 - p)) := by field_simp; ring
+    rw [hcy]
+    by_cases hy : p < y
+    · have hz : 0 < (y - p) / (x0 - p) := div_pos (by linarith) (by linarith)
+      have hpos : 0 < (-Real.log (G x0)) ^ θ * ((y - p) / (x0 - p)) :=
+        mul_pos (Real.rpow_pos_of_pos hw θ) hz
+      rw [frechet, if_pos hpos, neg_neg, pow_aux hw hz.le hθ]
+      have e := key (((y - p) / (x0 - p)) ^ θ⁻¹) (Real.rpow_pos_of_pos hz _) x0
+      rw [Real.rpow_inv_rpow hz.le hθ,
+        show p + (y - p) / (x0 - p) * (x0 - p) = y by field_simp; ring] at e
+      rw [← e, Real.rpow_def_of_pos g0]
+      congr 1; ring
+    · have hnn : ¬ 0 < (-Real.log (G x0)) ^ θ * ((y - p) / (x0 - p)) := by
+        have : (y - p) / (x0 - p) ≤ 0 := div_nonpos_of_nonpos_of_nonneg (by linarith) (by linarith)
+        have := mul_nonpos_of_nonneg_of_nonpos (Real.rpow_pos_of_pos hw θ).le this
+        linarith
+      rw [frechet, if_neg hnn]
+      exact le_antisymm (Gp0 ▸ hG.1 (not_lt.1 hy)) (df_nonneg hG y)
+
+theorem classify (hG : IsDistFun G) (hmid : ∃ x, 0 < G x ∧ G x < 1)
+    (hst : ∀ t : ℝ, 0 < t → ∃ A > 0, ∃ B : ℝ, ∀ x, G x ^ t = G (A * x + B)) :
+    ∃ c > 0, ∃ d : ℝ,
+      (∀ x, G x = gumbel (c * x + d)) ∨
+      (∃ a > 0, ∀ x, G x = frechet a (c * x + d)) ∨
+      (∃ a > 0, ∀ x, G x = weibull a (c * x + d)) := by
+  have hst' : ∀ t : ℝ, ∃ A > 0, ∃ B : ℝ, 0 < t → ∀ x, G x ^ t = G (A * x + B) := by
+    intro t
+    by_cases ht : 0 < t
+    · obtain ⟨A, hA, B, h⟩ := hst t ht; exact ⟨A, hA, B, fun _ => h⟩
+    · exact ⟨1, one_pos, 0, fun h => absurd h ht⟩
+  choose α hα β hβ using hst'
+  obtain ⟨θ, hθ⟩ := power_form hG hmid hα hβ
+  by_cases h0 : θ = 0
+  · obtain ⟨c, hc, d, h⟩ := gumbel_case hG hmid hα hβ
+      (fun t ht => by rw [hθ t ht, h0, Real.rpow_zero])
+    exact ⟨c, hc, d, Or.inl h⟩
+  · obtain ⟨c, hc, d, h⟩ := fixed_case hG hmid hα hβ h0 hθ
+    exact ⟨c, hc, d, Or.inr h⟩
+
+end Classify
+
+/-- The theorem in the elementary form `B.Statement`. -/
+theorem statementB : B.Statement := by
+  intro F G a b hF hG hmid ha hconv
+  exact classify hG hmid fun t ht =>
+    stable_real hG hmid (fun k hk => max_stable_nat hF hG hmid ha hconv hk) ht
+
 end TuriMath.FisherTippettGnedenko.Proof
+
+namespace TuriMath.FisherTippettGnedenko
+
+/-- **Fisher–Tippett–Gnedenko theorem.** -/
+theorem main : A.Statement := equiv.mpr Proof.statementB
+
+end TuriMath.FisherTippettGnedenko
